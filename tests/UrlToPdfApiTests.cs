@@ -363,6 +363,11 @@ public sealed class UrlToPdfApiTests : IAsyncLifetime
     [InlineData("fe80::1", false)]
     [InlineData("fd12:3456::1", false)]
     [InlineData("2606:4700:4700::1111", true)]
+    [InlineData("168.63.129.16", false)]
+    [InlineData("64:ff9b::a9fe:a9fe", false)]
+    [InlineData("64:ff9b::808:808", true)]
+    [InlineData("2002:c0a8:1::1", false)]
+    [InlineData("2002:808:808::1", true)]
     public void AnAddress_IsPublicOrNot(string address, bool isPublic) =>
         Assert.Equal(isPublic, AddressGuard.IsPublic(IPAddress.Parse(address)));
 }

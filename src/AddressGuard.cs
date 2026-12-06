@@ -46,30 +46,40 @@ internal sealed class AddressGuard(ShowcaseOptions options)
         options.AllowPrivateHosts.Any(allowed => string.Equals(allowed.Trim('[', ']'), host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Whether an address is one of the public Internet's: not the machine's own, a private network's, a link's,
-    /// a carrier's shared range, multicast or reserved.</summary>
+    /// a carrier's shared range, multicast or reserved, nor Azure's platform address (168.63.129.16: public in form,
+    /// answering inside Azure's network only), nor such an address mapped into IPv6 or carried inside NAT64's 64:ff9b::/96
+    /// or 6to4's 2002::/16.</summary>
     internal static bool IsPublic(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         if (IPAddress.IsLoopback(address)) return false;
+        var b = address.GetAddressBytes();
         if (address.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = address.GetAddressBytes();
-            return !(b[0] == 0 || b[0] == 10 || b[0] == 127
-                     || (b[0] == 100 && b[1] is >= 64 and <= 127)       // 100.64.0.0/10, carriers' shared space
-                     || (b[0] == 169 && b[1] == 254)                    // link-local, clouds' metadata
-                     || (b[0] == 172 && b[1] is >= 16 and <= 31)
-                     || (b[0] == 192 && b[1] == 168)
-                     || (b[0] == 192 && b[1] == 0 && b[2] == 0)         // 192.0.0.0/24
-                     || (b[0] == 198 && b[1] is 18 or 19)               // benchmarking
-                     || b[0] >= 224);                                   // multicast and reserved
-        }
+            return IsPublicV4(b[0], b[1], b[2], b[3]);
         if (address.AddressFamily == AddressFamily.InterNetworkV6)
         {
-            var b = address.GetAddressBytes();
-            return !(address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast
-                     || address.Equals(IPAddress.IPv6None) || address.Equals(IPAddress.IPv6Any)
-                     || (b[0] & 0xFE) == 0xFC);                         // fc00::/7, unique local
+            if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast
+                || address.Equals(IPAddress.IPv6None) || address.Equals(IPAddress.IPv6Any)
+                || (b[0] & 0xFE) == 0xFC)                                        // fc00::/7, unique local
+                return false;
+            // 64:ff9b::/96 (NAT64) and ::/96 (IPv4-compatible): the IPv4 address inside decides; 2002::/16 (6to4) too
+            bool nat64 = b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && b.AsSpan(4, 8).IndexOfAnyExcept((byte)0) < 0;
+            bool compatible = b.AsSpan(0, 12).IndexOfAnyExcept((byte)0) < 0;
+            if (nat64 || compatible) return IsPublicV4(b[12], b[13], b[14], b[15]);
+            if (b[0] == 0x20 && b[1] == 0x02) return IsPublicV4(b[2], b[3], b[4], b[5]);
+            return true;
         }
         return false;
     }
+
+    private static bool IsPublicV4(byte a, byte b, byte c, byte d) =>
+        !(a == 0 || a == 10 || a == 127
+          || (a == 168 && b == 63 && c == 129 && d == 16)                        // Azure's platform address
+          || (a == 100 && b is >= 64 and <= 127)                                 // 100.64.0.0/10, carriers' shared space
+          || (a == 169 && b == 254)                                              // link-local, clouds' metadata
+          || (a == 172 && b is >= 16 and <= 31)
+          || (a == 192 && b == 168)
+          || (a == 192 && b == 0 && c == 0)                                      // 192.0.0.0/24
+          || (a == 198 && b is 18 or 19)                                         // benchmarking
+          || a >= 224);                                                          // multicast and reserved
 }
